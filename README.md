@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-on-dark.svg">
+    <img src="assets/logo-on-light.svg" width="128" height="128" alt="wmux logo: a window split into panes, with a prompt">
+  </picture>
+</p>
+
 # wmux
 
 A small tmux-style terminal multiplexer for Windows, built on ConPTY.
@@ -269,6 +276,8 @@ paste is passed through).
 | `examples/drive.rs` | end-to-end test: runs clients in pseudo consoles, types keys, checks screens |
 | `skills/wmux/SKILL.md` | agent skill: orchestrate workers in wmux panes |
 | `.claude-plugin/` | Claude Code plugin and marketplace manifests (they install the skill) |
+| `assets/` | logo (SVG and PNG for light and dark backgrounds), app icon, `wmux.ico` |
+| `build.rs` | puts the icon and version information into `wmux.exe` |
 
 ## Not built yet
 

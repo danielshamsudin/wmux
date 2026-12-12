@@ -1,6 +1,11 @@
 {
   "name": "wmux",
-  "owner": { "name": "danielshamsudin" },
+  "owner": {
+    "name": "danielshamsudin"
+  },
+  "metadata": {
+    "description": "wmux, a tmux-style terminal multiplexer for Windows, and its skill for orchestrating coding agents in panes."
+  },
   "plugins": [
     {
       "name": "wmux",
