@@ -248,6 +248,35 @@ fn main() {
     );
     let _ = wmux(&["kill-server"]);
 
+    // 6f. Control commands: drive a session from a script (no terminal), while
+    // a person is attached and watches.
+    let _ = wmux(&["kill-server"]);
+    wmux_bg(&["new", "-s", "ctl", "-d", "cmd.exe"]);
+    sleep(Duration::from_millis(1500));
+    let watch = Term::open(100, 20, &["attach", "-t", "ctl"]);
+    sleep(Duration::from_millis(1200));
+    let pane = wmux(&[
+        "split-window", "-t", "ctl:", "-h", "-d", "-P", "-R", "--",
+        "cmd.exe", "/v:on", "/c", "echo WORKER-UP && set /p X=ask: && echo GOT-!X! && exit 5",
+    ]);
+    let pane = pane.trim().to_string();
+    check(pane.starts_with("ctl:%"), &format!("split-window -P printed the new pane ({pane})"));
+    check(wmux(&["wait", "-t", &pane, "--text", "ask:", "--timeout", "5"]).is_empty(), "wait --text saw the prompt");
+    let _ = wmux(&["send-keys", "-t", &pane, "hello", "Enter"]);
+    let status = wmux(&["wait", "-t", &pane, "--exit", "--timeout", "5"]);
+    check(status.trim() == "5", &format!("wait --exit gave the exit status ({})", status.trim()));
+    let cap = wmux(&["capture-pane", "-t", &pane, "-p"]);
+    print!("capture-pane:\n{cap}");
+    check(cap.contains("WORKER-UP") && cap.contains("GOT-hello"), "capture-pane read the worker's output");
+    let lsp = wmux(&["list-panes", "-a"]);
+    print!("list-panes -a:\n{lsp}");
+    check(lsp.contains("(dead, status 5)") && lsp.contains("%1 cmd"), "list-panes shows both panes, one dead");
+    sleep(Duration::from_millis(300));
+    watch.show("WATCH: attached client sees the scripted pane");
+    check(watch.contains("GOT-hello"), "the attached person sees what the script did");
+    let _ = wmux(&["kill-server"]);
+    drop(watch);
+
     // 7. Default shell (pwsh / powershell with PSReadLine), with a split.
     let p = Term::open(100, 24, &["new", "-s", "drvps"]);
     sleep(Duration::from_millis(5000));

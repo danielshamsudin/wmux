@@ -6,6 +6,7 @@
 //!   wmux ls
 //!   wmux kill-session [-t name]
 //!   wmux kill-server
+//!   wmux <control command> ...   drive a session from a script (see control.rs)
 
 /// Debug log. Set WMUX_LOG=<file> to write trace lines (server and client).
 macro_rules! log {
@@ -22,6 +23,7 @@ macro_rules! log {
 mod clip;
 mod client;
 mod config;
+mod control;
 mod conpty;
 mod keys;
 mod layout;
@@ -42,7 +44,19 @@ const USAGE: &str = "usage:
   wmux ls                              list sessions
   wmux kill-session [-t name]          stop a session
   wmux kill-server                     stop all sessions
-  --force (first argument)             allow use inside a wmux pane";
+  --force (first argument)             allow use inside a wmux pane
+
+control (for scripts and agents; target -t is session:window.pane or session:%id):
+  new-window   [-t sess] [-d] [-P] [-F fmt] [-n name] [-c dir] [-e K=V] [-u NAME] [-R] [command...]
+  split-window [-t pane] [-h|-v] [-d] [-P] [-F fmt] [-c dir] [-e K=V] [-u NAME] [-R] [command...]
+  send-keys    [-t pane] [-l] [-p] key...      keys: Enter Escape Tab BSpace Up C-c M-x F5 ...
+  capture-pane [-t pane] [-p] [-S start] [-E end] [-J] [-e]
+  list-panes   [-t window] [-s] [-a] [-F fmt]   list-windows [-t sess] [-F fmt]
+  display-message [-t pane] -p format          e.g. '#{pane_dead} #{pane_idle_ms}'
+  kill-pane, kill-window, select-pane, select-window, rename-window, respawn-pane [-k] [-t] [-u]
+  wait [-t pane] [--exit] [--idle MS] [--text STR] [--timeout SEC]
+  -d: do not focus.  -P: print the new pane (session:%id).  -R: keep the pane after exit.
+  -e K=V: set a variable for the new program.  -u NAME: remove one (e.g. -u CLAUDECODE).";
 
 fn on_path(exe: &str) -> bool {
     std::env::var_os("PATH")
@@ -183,6 +197,8 @@ fn run() -> Result<()> {
             let cmd = if rest.len() > 3 { rest[3..].to_vec() } else { default_shell() };
             server::run(name, w, h, cmd)
         }
+        "wait" => control::wait(rest),
+        c if control::COMMANDS.contains(&c) => control::run(c, rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             Ok(())

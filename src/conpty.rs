@@ -20,8 +20,9 @@ use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
+    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, GetProcessId,
+    InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
     STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
@@ -89,6 +90,45 @@ impl Process {
     pub fn kill(&self) {
         unsafe { TerminateProcess(raw(&self.0), 1) };
     }
+    /// Exit code after the process ended (STILL_ACTIVE = 259 while it runs).
+    pub fn exit_code(&self) -> u32 {
+        let mut code = 0u32;
+        unsafe { GetExitCodeProcess(raw(&self.0), &mut code) };
+        code
+    }
+    pub fn pid(&self) -> u32 {
+        unsafe { GetProcessId(raw(&self.0)) }
+    }
+}
+
+/// How to start the child: its working folder, and environment variables
+/// to set (`env`) or remove (`unset`).
+#[derive(Clone, Default)]
+pub struct Opts {
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub unset: Vec<String>,
+}
+
+/// A CREATE_UNICODE_ENVIRONMENT block: this process's environment with the
+/// removals and overrides applied, sorted (case-insensitive), each "K=V\0", then "\0".
+fn env_block(over: &[(String, String)], unset: &[String]) -> Vec<u16> {
+    let mut vars: Vec<(String, String)> = std::env::vars_os()
+        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+        .collect();
+    vars.retain(|(x, _)| !unset.iter().any(|u| u.eq_ignore_ascii_case(x)));
+    for (k, v) in over {
+        vars.retain(|(x, _)| !x.eq_ignore_ascii_case(k));
+        vars.push((k.clone(), v.clone()));
+    }
+    vars.sort_by_key(|(k, _)| k.to_uppercase());
+    let mut block = Vec::new();
+    for (k, v) in vars {
+        block.extend(format!("{k}={v}").encode_utf16());
+        block.push(0);
+    }
+    block.push(0);
+    block
 }
 
 pub struct Spawned {
@@ -101,8 +141,9 @@ pub struct Spawned {
 }
 
 /// Run `cmd` attached to a new pseudo console of size cols x rows.
-/// The child inherits this process's environment and current directory.
-pub fn spawn(cmd: &[String], cols: u16, rows: u16) -> io::Result<Spawned> {
+/// The child inherits this process's environment and current directory,
+/// unless `opts` changes them.
+pub fn spawn(cmd: &[String], cols: u16, rows: u16, opts: &Opts) -> io::Result<Spawned> {
     let (in_read, in_write) = pipe()?;
     let (out_read, out_write) = pipe()?;
 
@@ -151,6 +192,12 @@ pub fn spawn(cmd: &[String], cols: u16, rows: u16) -> io::Result<Spawned> {
     let line = cmd.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
     let mut wide: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
     let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
+    let env = (!opts.env.is_empty() || !opts.unset.is_empty()).then(|| env_block(&opts.env, &opts.unset));
+    let cwd: Option<Vec<u16>> = opts.cwd.as_ref().map(|d| d.encode_utf16().chain(Some(0)).collect());
+    let mut flags = EXTENDED_STARTUPINFO_PRESENT;
+    if env.is_some() {
+        flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
     let ok = unsafe {
         CreateProcessW(
             null(),
@@ -158,9 +205,9 @@ pub fn spawn(cmd: &[String], cols: u16, rows: u16) -> io::Result<Spawned> {
             null(),
             null(),
             0, // do not inherit handles
-            EXTENDED_STARTUPINFO_PRESENT,
-            null(), // inherit environment
-            null(), // inherit current directory
+            flags,
+            env.as_ref().map_or(null(), |e| e.as_ptr() as *const _),
+            cwd.as_ref().map_or(null(), |d| d.as_ptr()),
             &si.StartupInfo,
             &mut pi,
         )
@@ -184,7 +231,17 @@ pub fn spawn(cmd: &[String], cols: u16, rows: u16) -> io::Result<Spawned> {
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{env_block, quote};
+
+    #[test]
+    fn env_changes() {
+        // PATH is always set; remove it (any case) and add a new variable.
+        let block = String::from_utf16(&env_block(&[("WMUX_T".into(), "1".into())], &["path".into()])).unwrap();
+        let vars: Vec<&str> = block.split('\0').collect();
+        assert!(vars.contains(&"WMUX_T=1"));
+        assert!(!vars.iter().any(|v| v.to_uppercase().starts_with("PATH=")));
+        assert!(block.ends_with("\0\0"));
+    }
 
     #[test]
     fn quoting() {

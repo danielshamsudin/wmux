@@ -83,6 +83,62 @@ the shells and listens on an AF_UNIX socket in `%LOCALAPPDATA%\wmux\<name>.sock`
 writes the frames it gets back. With more than one client, the session takes the
 size of the client that typed last (tmux `window-size latest`).
 
+## Control commands (scripts and agents)
+
+A program can drive a session with no terminal: start programs in panes, type
+into them, read their screens, and wait for them. A person can attach to the
+same session and watch. The commands follow tmux.
+
+```sh
+wmux new -s work -d                                  # a session in the background
+P=$(wmux split-window -t work: -h -d -P -R -c C:\src\app -- claude)
+wmux wait -t $P --idle 2000 --timeout 60             # wait until it is quiet
+wmux send-keys -t $P -p "Fix the failing test in src/lib.rs"
+wmux send-keys -t $P Enter
+wmux capture-pane -t $P -S -200                      # read the last 200 lines
+wmux list-panes -a -F '#{session_name}:#{pane_id} #{pane_dead} #{pane_idle_ms}'
+wmux kill-pane -t $P
+```
+
+**Targets** (`-t`): `session:window.pane`, `session:%id`, or a part of one.
+Without a session, wmux uses the session it runs inside (`$WMUX`), else the
+newest session; a bare `%id` is looked up in every session. Pane ids (`%N`) do
+not change while the pane lives. Windows count from 0; panes count in layout order.
+
+| Command | Does |
+|---|---|
+| `new-window [-t sess] [-d] [-P] [-F fmt] [-n name] [-c dir] [-e K=V] [-u NAME] [-R] [cmd...]` | new window running `cmd` |
+| `split-window [-t pane] [-h\|-v] [-d] [-P] [-F fmt] [-c dir] [-e K=V] [-u NAME] [-R] [cmd...]` | split a pane (`-h` side by side) |
+| `send-keys [-t pane] [-l] [-p] key...` | type keys: `Enter Escape Tab BSpace Space Up Down Left Right Home End PageUp PageDown DC IC F1..F24`, with `C-` `M-` `S-`; other words are text. `-l`: all text. `-p`: one paste (bracketed when the program asks) |
+| `capture-pane [-t pane] [-p] [-S n] [-E n] [-J] [-e]` | print the screen. `-S -200`: from 200 lines of history; `-S -`: all of it. `-J`: join wrapped lines. `-e`: keep colours |
+| `list-panes [-t window] [-s] [-a] [-F fmt]` | panes of a window, the session (`-s`) or all sessions (`-a`) |
+| `list-windows [-t sess] [-F fmt]` | windows |
+| `display-message [-t pane] -p fmt` | print a format for one pane |
+| `kill-pane`, `kill-window`, `select-pane`, `select-window`, `rename-window` | as in tmux |
+| `respawn-pane [-k] [-t pane] [-c dir] [-e K=V] [-u NAME] [cmd...]` | start the program again in a dead pane (`-k`: also a live one) |
+| `wait [-t pane] [--exit] [--idle MS] [--text STR] [--timeout SEC]` | wait for exit (prints the status), quiet output, or text. Exit code 124 on time-out |
+
+`-d`: do not move the focus. `-P`: print the new pane as `session:%id`.
+`-e K=V` sets a variable for the new program; `-u NAME` removes one. A pane
+gets the environment of the program that started the session's server, so
+when that is an agent, use `-u` to keep the agent's own variables (for example
+`CLAUDECODE` and `CLAUDE_CODE_SESSION_ID`) out of the agents you start.
+`-R`: keep the pane after its program exits, so you can read its last screen
+and exit status (`#{pane_dead}`, `#{pane_dead_status}`); the status bar says so.
+
+**Formats** (`-F`, `display-message`): `#{session_name} #{window_index}
+#{window_name} #{window_active} #{window_panes} #{pane_id} #{pane_index}
+#{pane_active} #{pane_pid} #{pane_dead} #{pane_dead_status}
+#{pane_current_command} #{pane_start_command} #{pane_title} #{pane_width}
+#{pane_height} #{pane_idle_ms} #{pane_age_ms} #{alternate_on} #{history_size}
+#{cursor_x} #{cursor_y}`. `\t` is a tab.
+
+Notes:
+- From Git Bash, set `MSYS2_ARG_CONV_EXCL='*'`, or Git Bash changes arguments
+  such as `cmd.exe /c` into paths (`C:/`).
+- Some full-screen programs read fast typed text as a paste. Send the text and
+  the `Enter` key in two `send-keys` calls, or use `-p` for the text.
+
 ## Keys (prefix = Ctrl-b, same as tmux defaults)
 
 | Key | Action |
@@ -140,7 +196,9 @@ paste is passed through).
 
 | File | Job |
 |---|---|
-| `src/main.rs` | CLI: new, attach, ls, kill-session, kill-server |
+| `src/main.rs` | CLI: new, attach, ls, kill-session, kill-server, control commands |
+| `src/control.rs` | client side of control commands: targets, session lookup, `wait` |
+| `src/server/ctl.rs` | server side of control commands: flags, targets, formats, capture |
 | `src/session.rs` | socket paths, session list, stale socket cleanup, start server |
 | `src/proto.rs` | wire format `[tag][len][payload]`, key serialization |
 | `src/client.rs` | raw mode; keys/mouse -> socket; frames -> stdout; reconnect loop for session switching |

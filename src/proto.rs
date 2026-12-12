@@ -16,6 +16,7 @@ pub const PASTE: u8 = 4; // payload = utf-8 text
 pub const LIST: u8 = 5; // ask for a one-line session summary
 pub const KILL: u8 = 6; // stop the session
 pub const MOUSE: u8 = 7; // payload = mouse event
+pub const CMD: u8 = 8; // control command; payload = arguments joined by NUL
 
 // server -> client
 pub const FRAME: u8 = 101; // raw VT bytes to write to the terminal
@@ -23,6 +24,7 @@ pub const EXIT: u8 = 102; // payload = reason, e.g. "[detached (from session 0)]
 pub const TEXT: u8 = 103; // reply to LIST / KILL
 pub const MOUSEON: u8 = 104; // payload = [1] enable mouse capture, [0] disable
 pub const SWITCH: u8 = 105; // payload = session name to re-attach to
+pub const REPLY: u8 = 106; // reply to CMD; payload = [0 ok | 1 error][utf-8 text]
 
 const MAX_LEN: usize = 64 << 20;
 

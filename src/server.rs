@@ -27,6 +27,9 @@ use crate::pane::Pane;
 use crate::proto;
 use crate::render::{Color, Grid, Renderer, Style, BOLD, DIM, INVERSE, ITALIC, UNDERLINE};
 use crate::session;
+use crate::conpty::Opts;
+
+mod ctl;
 
 const FRAME: Duration = Duration::from_millis(8);
 
@@ -98,6 +101,14 @@ impl Window {
     }
 }
 
+/// What a new pane runs. `cmd: None` = the session's default command.
+#[derive(Default)]
+struct Spawn {
+    cmd: Option<Vec<String>>,
+    opts: Opts,
+    remain: bool,
+}
+
 struct Client {
     tx: Sender<Vec<u8>>,
     writer: JoinHandle<()>,
@@ -145,6 +156,13 @@ struct App {
     dirty: bool,
     /// Set when the server must stop. The text goes to attached clients.
     quit: Option<String>,
+}
+
+/// A short name for a command line: "C:\\x\\Claude.exe --y" -> "claude".
+fn cmd_name(cmd: &[String]) -> String {
+    cmd.first()
+        .and_then(|c| std::path::Path::new(c).file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+        .unwrap_or_else(|| "shell".into())
 }
 
 fn arrow(k: &KeyEvent) -> Option<Dir> {
@@ -331,6 +349,20 @@ impl App {
                 }
             }
             proto::LIST => self.reply(id, proto::TEXT, self.summary().as_bytes()),
+            proto::CMD => {
+                let args: Vec<String> = if p.is_empty() {
+                    Vec::new()
+                } else {
+                    String::from_utf8_lossy(&p).split('\0').map(String::from).collect()
+                };
+                let (ok, text) = match self.control(&args) {
+                    Ok(t) => (0u8, t),
+                    Err(e) => (1u8, e),
+                };
+                let mut out = vec![ok];
+                out.extend(text.into_bytes());
+                self.reply(id, proto::REPLY, &out);
+            }
             proto::KILL => {
                 self.reply(id, proto::TEXT, b"");
                 self.quit = Some("[exited]".into());
@@ -342,16 +374,23 @@ impl App {
     // ---- windows -------------------------------------------------------
 
     fn new_window(&mut self) -> Result<()> {
+        self.new_window_with(Spawn::default(), None, true).map(|_| ())
+    }
+
+    /// Open a window that runs `sp`. Returns the new pane's id.
+    fn new_window_with(&mut self, sp: Spawn, name: Option<String>, focus: bool) -> Result<usize> {
         let id = self.alloc_id();
-        let pane = Pane::spawn(id, &self.cmd, self.area(), self.cfg.history, self.tx.clone())?;
+        let cmd = sp.cmd.unwrap_or_else(|| self.cmd.clone());
+        let mut pane = Pane::spawn(id, &cmd, &sp.opts, self.area(), self.cfg.history, self.tx.clone())?;
+        pane.remain = sp.remain;
         self.panes.insert(id, pane);
-        let name = std::path::Path::new(&self.cmd[0])
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_lowercase())
-            .unwrap_or_else(|| "shell".into());
+        let name = name.unwrap_or_else(|| cmd_name(&cmd));
         self.windows.push(Window { root: Node::Leaf(id), active: id, last: None, zoomed: false, name, activity: false });
-        self.select_window(self.windows.len() - 1);
-        Ok(())
+        if focus || self.windows.len() == 1 {
+            self.select_window(self.windows.len() - 1);
+        }
+        self.dirty = true;
+        Ok(id)
     }
 
     fn select_window(&mut self, i: usize) {
@@ -406,31 +445,45 @@ impl App {
     }
 
     fn split(&mut self, axis: Axis) {
+        let target = self.win().active;
+        if let Err(e) = self.split_at(self.active, target, axis, Spawn::default(), true) {
+            self.msg(format!("split failed: {e}"));
+        }
+    }
+
+    /// Split pane `target` of window `wi` and run `sp` in the new pane.
+    /// With `focus`, the new pane becomes the active pane. Returns its id.
+    fn split_at(&mut self, wi: usize, target: usize, axis: Axis, sp: Spawn, focus: bool) -> Result<usize> {
         let id = self.alloc_id();
-        let win = self.win_mut();
+        let win = &mut self.windows[wi];
         win.zoomed = false;
-        let target = win.active;
         win.root.split(target, id, axis);
-        let (p, _) = self.window_layout(self.win());
+        let (p, _) = self.window_layout(&self.windows[wi]);
         let rect = p.iter().find(|(i, _)| *i == id).map(|x| x.1).unwrap_or_default();
+        let cmd = sp.cmd.unwrap_or_else(|| self.cmd.clone());
         let result = if rect.w < 2 || rect.h < 2 {
             Err(anyhow::anyhow!("pane too small"))
         } else {
-            Pane::spawn(id, &self.cmd, rect, self.cfg.history, self.tx.clone())
+            Pane::spawn(id, &cmd, &sp.opts, rect, self.cfg.history, self.tx.clone())
         };
-        match result {
-            Ok(pane) => {
+        let result = match result {
+            Ok(mut pane) => {
+                pane.remain = sp.remain;
                 self.panes.insert(id, pane);
-                let win = self.win_mut();
-                win.last = Some(target);
-                win.active = id;
+                if focus {
+                    let win = &mut self.windows[wi];
+                    win.last = Some(target);
+                    win.active = id;
+                }
+                Ok(id)
             }
             Err(e) => {
-                self.win_mut().remove_pane(id);
-                self.msg(format!("split failed: {e}"));
+                self.windows[wi].remove_pane(id);
+                Err(e)
             }
-        }
+        };
         self.apply_layout();
+        result
     }
 
     fn focus(&mut self, id: usize) {
@@ -530,6 +583,9 @@ impl App {
             _ if self.windows.is_empty() => {} // shutting down
             Event::Msg(id, tag, p) => self.client_msg(id, tag, p),
             Event::Output(id) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.last_output = Instant::now();
+                }
                 if self.win().root.contains(id) {
                     self.dirty = true;
                 } else if let Some(w) = self.windows.iter_mut().find(|w| w.root.contains(id))
@@ -540,7 +596,12 @@ impl App {
                 }
             }
             Event::Exit(id) => {
-                if self.panes.contains_key(&id) {
+                let Some(p) = self.panes.get_mut(&id) else { return };
+                if p.remain {
+                    let code = p.exit_code();
+                    p.dead = Some(code);
+                    self.msg(format!("pane %{id} exited (status {code})"));
+                } else {
                     self.remove_pane(id);
                 }
             }

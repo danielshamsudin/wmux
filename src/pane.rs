@@ -10,10 +10,11 @@ use std::num::NonZeroU16;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use anyhow::Result;
 
-use crate::conpty::{self, Process, PseudoConsole};
+use crate::conpty::{self, Opts, Process, PseudoConsole};
 use crate::layout::Rect;
 use crate::server::Event;
 
@@ -22,9 +23,15 @@ use crate::server::Event;
 #[derive(Default)]
 pub struct Term {
     replies: Vec<u8>,
+    /// The last window title the program set (OSC 0 / OSC 2).
+    pub title: String,
 }
 
 impl vt100::Callbacks for Term {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.title = String::from_utf8_lossy(title).into_owned();
+    }
+
     fn unhandled_csi(
         &mut self,
         screen: &mut vt100::Screen,
@@ -59,6 +66,16 @@ pub struct Pane {
     pub rect: Rect,
     /// Lines scrolled back from the live view (0 = live).
     pub scroll: usize,
+    /// The command line this pane started.
+    pub cmd: Vec<String>,
+    pub pid: u32,
+    pub started: Instant,
+    /// When the program last wrote output.
+    pub last_output: Instant,
+    /// Keep the pane on screen after its program exits (remain-on-exit).
+    pub remain: bool,
+    /// Exit code, when the program has exited and the pane remains.
+    pub dead: Option<u32>,
 }
 
 fn nz(v: u16) -> NonZeroU16 {
@@ -66,8 +83,8 @@ fn nz(v: u16) -> NonZeroU16 {
 }
 
 impl Pane {
-    pub fn spawn(id: usize, cmd: &[String], rect: Rect, history: usize, tx: Sender<Event>) -> Result<Pane> {
-        let conpty::Spawned { console, process, mut reader, writer } = conpty::spawn(cmd, rect.w, rect.h)?;
+    pub fn spawn(id: usize, cmd: &[String], opts: &Opts, rect: Rect, history: usize, tx: Sender<Event>) -> Result<Pane> {
+        let conpty::Spawned { console, process, mut reader, writer } = conpty::spawn(cmd, rect.w, rect.h, opts)?;
         let process = Arc::new(process);
         let writer = Arc::new(Mutex::new(writer));
         let parser = Arc::new(Mutex::new(Parser::new_with_callbacks(
@@ -113,7 +130,22 @@ impl Pane {
             });
         }
 
-        Ok(Pane { parser, writer, console, process, rect, scroll: 0 })
+        let pid = process.pid();
+        let now = Instant::now();
+        Ok(Pane {
+            parser,
+            writer,
+            console,
+            process,
+            rect,
+            scroll: 0,
+            cmd: cmd.to_vec(),
+            pid,
+            started: now,
+            last_output: now,
+            remain: false,
+            dead: None,
+        })
     }
 
     pub fn write(&self, bytes: &[u8]) {
@@ -133,6 +165,10 @@ impl Pane {
 
     pub fn kill(&mut self) {
         self.process.kill();
+    }
+
+    pub fn exit_code(&self) -> u32 {
+        self.process.exit_code()
     }
 }
 
