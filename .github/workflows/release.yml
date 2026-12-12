@@ -42,7 +42,7 @@ jobs:
           # The zip: the program, the README, and the agent skill.
           $pkg = "pkg/wmux-$tag"
           New-Item -ItemType Directory -Force "$pkg/skills/wmux" | Out-Null
-          Copy-Item target/release/wmux.exe, README.md, wmux.conf.sample $pkg
+          Copy-Item target/release/wmux.exe, README.md, LICENSE, wmux.conf.sample $pkg
           Copy-Item skills/wmux/SKILL.md "$pkg/skills/wmux/"
           Compress-Archive -Path $pkg -DestinationPath $zip
 

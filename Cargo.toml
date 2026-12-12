@@ -2,6 +2,8 @@
 name = "wmux"
 version = "1.0.1"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/danielshamsudin/wmux"
 
 [dependencies]
 anyhow = "1.0.104"

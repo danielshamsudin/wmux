@@ -5,5 +5,6 @@
   "author": { "name": "danielshamsudin" },
   "homepage": "https://github.com/danielshamsudin/wmux",
   "repository": "https://github.com/danielshamsudin/wmux",
+  "license": "MIT",
   "keywords": ["wmux", "tmux", "windows", "terminal", "orchestration", "agents"]
 }

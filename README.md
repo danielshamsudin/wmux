@@ -275,3 +275,8 @@ paste is passed through).
 - Copy-mode block selection, searching the scrollback.
 - Resizing panes or switching the active pane by mouse drag.
 - Session persistence across a reboot.
+
+## License
+
+MIT. See [LICENSE](LICENSE). You can use, copy, change, fork and sell this
+code; keep the copyright and license notice in copies.
