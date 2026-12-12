@@ -1,0 +1,11 @@
+{
+  "name": "wmux",
+  "owner": { "name": "danielshamsudin" },
+  "plugins": [
+    {
+      "name": "wmux",
+      "source": "./",
+      "description": "Orchestrate coding agents in wmux panes on Windows."
+    }
+  ]
+}

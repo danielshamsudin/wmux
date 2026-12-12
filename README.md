@@ -1,6 +1,21 @@
 # wmux
 
 A small tmux-style terminal multiplexer for Windows, built on ConPTY.
+Programs and AI coding agents can drive it too: see
+[Control commands](#control-commands-scripts-and-agents) and
+[Use with AI agents](#use-with-ai-agents).
+
+## Install
+
+Download from the [latest release](https://github.com/danielshamsudin/wmux/releases/latest):
+
+- `wmux-<version>-windows-x64.zip`: `wmux.exe`, this README, and the agent
+  skill (`skills/wmux/SKILL.md`).
+- `wmux-<version>-x86_64-pc-windows-msvc.exe`: the program only.
+
+Each file has a `.sha256` file. Check a download in PowerShell with
+`Get-FileHash <file>`. Rename the exe to `wmux.exe` and put it in a folder on
+your `PATH`, for example `%USERPROFILE%\.local\bin`.
 
 ## Build and run
 
@@ -139,6 +154,47 @@ Notes:
 - Some full-screen programs read fast typed text as a paste. Send the text and
   the `Enter` key in two `send-keys` calls, or use `-p` for the text.
 
+## Use with AI agents
+
+wmux comes with an agent skill, [`skills/wmux/SKILL.md`](skills/wmux/SKILL.md).
+It teaches a coding agent to be an **orchestrator**: to start other agents
+(workers) in panes, give them tasks, wait for them, read and check their
+results, and close them. The file uses the common `SKILL.md` format (a
+`name` and a `description`, then instructions).
+
+**Claude Code**: install the plugin from this repo:
+
+```
+/plugin install wmux --marketplace danielshamsudin/wmux
+```
+
+On Claude Code before 2.1.275, use two steps:
+`/plugin marketplace add danielshamsudin/wmux`, then `/plugin install wmux@wmux`.
+
+Or copy the folder: `skills\wmux` to `%USERPROFILE%\.claude\skills\wmux`.
+
+**Codex CLI**: copy `skills\wmux` to `%USERPROFILE%\.codex\skills\wmux`.
+
+**Other agents**: put `skills/wmux/SKILL.md` where your agent reads skills. If
+your agent has no skills, add the file's text to its instructions file (for
+example `AGENTS.md`).
+
+Then, in a terminal:
+
+```
+wmux new -s work
+claude                 # or codex, or another agent
+```
+
+and ask, for example: *"Start two workers in wmux: one writes tests for
+src/parser.rs, one updates the README. Report back when both are done."*
+You see each worker in its own pane, and you can type into any pane yourself.
+
+The orchestrator's own session variables (for example `CLAUDECODE` and
+`CLAUDE_*`) must not reach the workers. When you start wmux from a normal
+terminal, as above, they do not. When an agent starts the wmux server itself,
+the skill tells it to remove them.
+
 ## Keys (prefix = Ctrl-b, same as tmux defaults)
 
 | Key | Action |
@@ -211,6 +267,8 @@ paste is passed through).
 | `src/clip.rs` | write text to the Windows clipboard (CF_UNICODETEXT) |
 | `src/config.rs` | parse `~/.wmux.conf`: prefix, options, colours, key bindings |
 | `examples/drive.rs` | end-to-end test: runs clients in pseudo consoles, types keys, checks screens |
+| `skills/wmux/SKILL.md` | agent skill: orchestrate workers in wmux panes |
+| `.claude-plugin/` | Claude Code plugin and marketplace manifests (they install the skill) |
 
 ## Not built yet
 

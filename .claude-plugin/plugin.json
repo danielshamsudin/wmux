@@ -1,0 +1,9 @@
+{
+  "name": "wmux",
+  "version": "1.0.1",
+  "description": "Orchestrate coding agents in wmux panes on Windows: start workers, send tasks, read their screens, and wait for them.",
+  "author": { "name": "danielshamsudin" },
+  "homepage": "https://github.com/danielshamsudin/wmux",
+  "repository": "https://github.com/danielshamsudin/wmux",
+  "keywords": ["wmux", "tmux", "windows", "terminal", "orchestration", "agents"]
+}
